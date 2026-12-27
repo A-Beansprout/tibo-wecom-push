@@ -13,10 +13,13 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 
 USERNAME = os.getenv("X_USERNAME", "thsottiaux").lstrip("@")
+HEARTBEAT_PATH = Path(os.getenv("HEARTBEAT_PATH", "state/heartbeat.json"))
+HEARTBEAT_MAX_AGE = int(os.getenv("HEARTBEAT_MAX_AGE", "300"))
 DEFAULT_FEEDS = (
     f"https://syndication.twitter.com/srv/timeline-profile/screen-name/{USERNAME}",
     f"https://nitter.privacyredirect.com/{USERNAME}/rss",
@@ -179,7 +182,21 @@ def send_wecom(post: Post, webhook: str) -> None:
         raise RuntimeError(f"企业微信返回错误: {result}")
 
 
+def pc_is_online() -> bool:
+    """本机心跳在 HEARTBEAT_MAX_AGE 秒内，认为电脑在线，由本机负责本轮推送。"""
+    try:
+        data = json.loads(HEARTBEAT_PATH.read_text(encoding="utf-8"))
+        ts = datetime.fromisoformat(str(data["ts"]).replace("Z", "+00:00"))
+    except Exception:
+        return False
+    age = (datetime.now(timezone.utc) - ts).total_seconds()
+    return -60 <= age < HEARTBEAT_MAX_AGE
+
+
 def main() -> int:
+    if pc_is_online():
+        print("本机在线（心跳新鲜），本轮由本机推送，跳过。")
+        return 0
     posts, source = get_posts()
     posts = [post for post in posts if is_original(post)]
     current_ids = {post.post_id for post in posts}
